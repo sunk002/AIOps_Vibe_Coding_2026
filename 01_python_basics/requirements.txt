@@ -1,0 +1,11 @@
+# ai-coding-day01 ~ day05
+# day01、day02 只用标准库（re、random、subprocess 等），无需第三方包。
+
+# day03 inventory、day05 router model（sqlite 为标准库，无需额外驱动）
+SQLAlchemy>=2.0
+
+# day04 SSH 多命令 / RIP
+paramiko==5.1.0
+
+# day04 ICMP 探测
+pythonping==1.1.4
