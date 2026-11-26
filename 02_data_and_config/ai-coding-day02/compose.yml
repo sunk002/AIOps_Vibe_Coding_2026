@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aiops_pg16
+    restart: always
+    environment:
+      POSTGRES_DB: aiops_bgp
+      POSTGRES_USER: aiops
+      POSTGRES_PASSWORD: Aiops2026
+    ports:
+      - "127.0.0.1:15435:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

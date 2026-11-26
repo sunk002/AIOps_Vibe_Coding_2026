@@ -1,0 +1,23 @@
+# 虚拟环境（所有子目录里的 .venv 都自动忽略）
+**/.venv/
+**/venv/
+
+# AI编辑器缓存
+**/.claude/
+**/.cursor/
+
+# Python 编译缓存
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+
+# 环境文件
+**/.env
+**/.env.local
+
+# 日志
+**/*.log
+
+# Mac 垃圾文件
+**/.DS_Store
