@@ -5,6 +5,7 @@
 # AI编辑器缓存
 **/.claude/
 **/.cursor/
+**/.idea/
 
 # Python 编译缓存
 **/__pycache__/
