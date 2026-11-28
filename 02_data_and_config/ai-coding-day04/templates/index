@@ -1,0 +1,2 @@
+Template, Hostname, Platform, Command
+tcp_brief.textfsm, , cisco_ios, show tcp brief all numeric

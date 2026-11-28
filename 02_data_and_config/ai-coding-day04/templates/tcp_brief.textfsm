@@ -1,0 +1,9 @@
+Value TCB (\S+)
+Value LocalAddr (\S+)
+Value LocalPort (\d+)
+Value ForeignAddr (\S+)
+Value ForeignPort (\S+)
+Value State (\S+)
+
+Start
+  ^${TCB}\s+${LocalAddr}\.${LocalPort}\s+${ForeignAddr}\.${ForeignPort}\s+${State} -> Record
