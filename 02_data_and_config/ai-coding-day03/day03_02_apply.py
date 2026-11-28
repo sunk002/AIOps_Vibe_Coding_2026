@@ -2,20 +2,23 @@ import ipaddress
 import logging
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 from netmiko import ConnectHandler
 from netmiko.exceptions import (
+    ConfigInvalidException,
     NetmikoAuthenticationException,
     NetmikoTimeoutException,
     ReadTimeout,
 )
 
 sys.path.append(str(Path(__file__).parent.parent / "ai-coding-day02"))
-from bgp_models import AiopsRouter, session_factory  # noqa: E402
+from bgp_models import AiopsRouter, session_factory
 
 logging.getLogger("netmiko").setLevel(logging.CRITICAL)
 logging.getLogger("paramiko").setLevel(logging.CRITICAL)
@@ -25,6 +28,21 @@ PASSWORD = "Cisc0123"
 MAX_ATTEMPTS = 8
 RETRY_WAIT = 5
 WORK_DIR = Path(__file__).parent / "work"
+
+# 登录入口：本实验所有设备挂在同一台终端服务器上，靠端口区分控制台。
+# 这里按设备名覆盖「登录地址 + 端口」；未列出的设备直接用库里的 host、端口默认 22。
+CONSOLE_ENDPOINTS = {
+    "C8Kv1": ("172.19.11.140", 2231),
+    "C8Kv2": ("172.19.11.140", 2232),
+}
+
+_LOG_LOCK = threading.Lock()
+
+
+def log(message):
+    """带时间戳的进度日志；多线程并发时保证一行一条，不互相穿插。"""
+    with _LOG_LOCK:
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] {message}", flush=True)
 
 
 def load_plans():
@@ -75,10 +93,17 @@ def load_plans():
     return plans
 
 
-def connect(host):
+def login_endpoint(plan):
+    """按设备名查登录入口，未定义则用库里的 host + 22 端口直连。"""
+    return CONSOLE_ENDPOINTS.get(plan["name"], (plan["host"], 22))
+
+
+def connect(plan):
+    host, port = login_endpoint(plan)
     return ConnectHandler(
         device_type="cisco_ios",
         host=host,
+        port=port,
         username=USERNAME,
         password=PASSWORD,
         conn_timeout=20,
@@ -100,31 +125,47 @@ def config_rejected(output):
 
 def apply_config(plan):
     name = plan["name"]
+    host, port = login_endpoint(plan)
+    log(f"{name} -> 登录 {host}:{port} …")
     try:
-        conn = connect(plan["host"])
+        conn = connect(plan)
     except (NetmikoTimeoutException, NetmikoAuthenticationException, OSError) as exc:
+        log(f"{name} -> 连接失败，跳过")
         return {"name": name, "ok": False, "status": f"连接失败：{exc}"}
 
     try:
-        pushed = conn.send_config_set(plan["commands"], read_timeout=90)
+        log(f"{name} -> 已登录，开始下发 {len(plan['commands'])} 条命令 …")
+        pushed = conn.send_config_set(
+            plan["commands"],
+            read_timeout=90,
+            error_pattern=r"^% (Invalid input|Incomplete command|Ambiguous command)",
+        )
         if config_rejected(pushed):
+            log(f"{name} -> 配置被设备拒绝")
             return {
                 "name": name,
                 "ok": False,
                 "status": "配置被拒绝",
                 "detail": pushed,
             }
+        log(f"{name} -> 命令下发完成，正在写入 startup-config …")
         saved = conn.save_config()
         if config_rejected(saved) or "Error" in saved:
+            log(f"{name} -> 配置保存失败")
             return {
                 "name": name,
                 "ok": False,
                 "status": "配置保存失败",
                 "detail": saved,
             }
+        log(f"{name} -> 配置已下发并保存")
         return {"name": name, "ok": True, "status": "配置已下发并保存"}
+    except ConfigInvalidException as exc:
+        log(f"{name} -> 配置被设备拒绝，已中止下发")
+        return {"name": name, "ok": False, "status": f"配置被拒绝：{exc}"}
     except (NetmikoTimeoutException, ReadTimeout, OSError) as exc:
-        return {"name": name, "ok": False, "status": f"连接失败：{exc}"}
+        log(f"{name} -> 下发中断：{exc.__class__.__name__}")
+        return {"name": name, "ok": False, "status": f"下发中断：{exc}"}
     finally:
         conn.disconnect()
 
@@ -140,6 +181,7 @@ def run_checks(conn, plan):
     records = []
     for cmd in commands:
         timeout = 45 if cmd.startswith("ping") else 30
+        log(f"{plan['name']}    · 执行 {cmd} …")
         output = conn.send_command(cmd, read_timeout=timeout)
         records.append((cmd, output))
     return records
@@ -220,9 +262,12 @@ def judge(plan, records):
 
 def verify_device(plan):
     name = plan["name"]
+    host, port = login_endpoint(plan)
+    log(f"{name} -> 登录 {host}:{port} 开始核验 …")
     try:
-        conn = connect(plan["host"])
+        conn = connect(plan)
     except (NetmikoTimeoutException, NetmikoAuthenticationException, OSError) as exc:
+        log(f"{name} -> 核验登录失败")
         return {
             "name": name,
             "ok": False,
@@ -235,12 +280,18 @@ def verify_device(plan):
     try:
         last = None
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            log(f"{name} -> 第 {attempt}/{MAX_ATTEMPTS} 轮核验开始")
             records = run_checks(conn, plan)
             ok, failures, summary = judge(plan, records)
             rounds.append(records)
             last = (ok, failures, summary)
-            if ok or attempt == MAX_ATTEMPTS:
+            if ok:
+                log(f"{name} -> 第 {attempt} 轮核验通过")
                 break
+            log(f"{name} -> 第 {attempt} 轮未通过：{failures[0]}")
+            if attempt == MAX_ATTEMPTS:
+                break
+            log(f"{name} -> {RETRY_WAIT}s 后重试")
             time.sleep(RETRY_WAIT)
         ok, failures, summary = last
         return {
@@ -323,11 +374,16 @@ def print_verify(plan, result):
 
 
 def main():
+    log("加载设备计划（读库 + 渲染模板）…")
     plans = load_plans()
+    log(f"计划加载完成：{len(plans)} 台设备 -> {', '.join(p['name'] for p in plans)}")
+
+    log("===== 阶段 1/2：并行下发配置 =====")
     with ThreadPoolExecutor(max_workers=len(plans)) as pool:
         futures = [pool.submit(apply_config, plan) for plan in plans]
         applied = [future.result() for future in futures]
     applied.sort(key=lambda item: item["name"])
+    log("下发阶段结束，汇总如下")
     print_apply(applied)
 
     if not all(item["ok"] for item in applied):
@@ -336,6 +392,7 @@ def main():
         print(f"下发未全部完成，跳过业务核验。失败设备：{failed}")
         sys.exit(1)
 
+    log("===== 阶段 2/2：并行业务核验 =====")
     by_name = {plan["name"]: plan for plan in plans}
     with ThreadPoolExecutor(max_workers=len(plans)) as pool:
         futures = {pool.submit(verify_device, plan): plan for plan in plans}
@@ -343,12 +400,16 @@ def main():
         for future in as_completed(futures):
             plan = futures[future]
             verified[plan["name"]] = future.result()
+            log(f"{plan['name']} -> 核验结束")
 
     for name in sorted(verified):
         result = verified[name]
         if result["rounds"]:
             write_verify_file(by_name[name], result)
         print_verify(by_name[name], result)
+
+    passed = sum(1 for item in verified.values() if item["ok"])
+    log(f"核验全部完成：{passed}/{len(verified)} 台设备通过")
 
     if not all(item["ok"] for item in verified.values()):
         sys.exit(1)

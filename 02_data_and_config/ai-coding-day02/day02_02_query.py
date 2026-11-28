@@ -15,14 +15,14 @@ def main():
 
         print("接口规划")
         print(f"{'Interface':<24}{'Address':<16}{'Mask':<16}{'Description'}")
-        intfs = sorted(r.interfaces, key=lambda x: x.name)
+        intfs = sorted(r.interfaces, key=lambda x: x.name)      #按接口名称排序
         for intf in intfs:
             print(f"{intf.name:<24}{intf.address:<16}{intf.mask:<16}{intf.description}")
         print()
 
         print("BGP邻居")
         print(f"{'Peer IP':<16}{'Remote AS'}")
-        for n in r.bgp.neighbors:
+        for n in r.bgp.neighbors:                           #routers关联的AiopsBgp对象的neighbors属性，通过relationship()定义的
             print(f"{n.peer_ip:<16}{n.remote_as}")
         print()
 

@@ -1,7 +1,7 @@
 [
     {
       "name": "C8Kv1",
-      "host": "10.1.1.1",
+      "host": "172.19.11.140",
       "local_as": 65001,
       "router_id": "10.101.1.1",
       "interfaces": [
@@ -33,7 +33,7 @@
     },
     {
       "name": "C8Kv2",
-      "host": "10.1.1.2",
+      "host": "172.19.11.140",
       "local_as": 65002,
       "router_id": "10.102.2.2",
       "interfaces": [

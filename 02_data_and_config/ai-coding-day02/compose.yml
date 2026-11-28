@@ -8,8 +8,8 @@ services:
       POSTGRES_USER: aiops
       POSTGRES_PASSWORD: Aiops2026
     ports:
-      - "127.0.0.1:15435:5432"
+      - "127.0.0.1:15435:5432"                #只允许本机访问,5432容器内部端口,15435宿主机对外暴露的端口
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data       #容器里面 PG 的数据目录 `/var/lib/postgresql/data` 绑定到命名卷 `pgdata`
 volumes:
-  pgdata:
+  pgdata:      #定义一个**命名数据卷 pgdata**，由 docker 管理，数据存在 docker 的数据目录里，不是宿主机普通文件夹；
